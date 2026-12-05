@@ -43,6 +43,40 @@ the four Docker base images, gated behind a test run (`pytest`, `tsc --noEmit`,
 Every run, `--check` included, starts by printing the same full report of what is
 outdated; `--check` simply stops there.
 
+### Running it in a throwaway container
+
+`upgrade.sh` needs Python, `pip`, Node and `npm` on the host. To keep those off the host,
+[`upgrade-docker.sh`](../upgrade-docker.sh) runs the same script inside a disposable
+container. Its toolchain matches production: the Python image named in `backend/Dockerfile`
+(currently `python:3.15-slim`), with Node and npm copied in from the same Node major as
+`frontend/Dockerfile` (currently 26). Because both are read from the Dockerfiles, a
+`--major` bump is tested on the new versions the next time you run it:
+
+```bash
+./upgrade-docker.sh --check          # same as ./upgrade.sh --check
+./upgrade-docker.sh --run            # same as ./upgrade.sh (no flags)
+./upgrade-docker.sh --major          # same as ./upgrade.sh --major
+./upgrade-docker.sh --major --force
+./upgrade-docker.sh --skip-tests     # combine with --run or --major
+```
+
+An option is required, and running with none prints the help. The repo is mounted at its
+own path, so the pins `upgrade.sh` rewrites land in your working tree, as they would on the
+host. `backend/.venv` and `frontend/node_modules` are anonymous volumes, so the host's own
+copies are left alone and the container's copies are discarded on exit.
+
+- **The stack must already be up.** The container joins the `papertick_default` network
+  and the test gate checks `http://backend:8000/healthz` there (`HEALTHZ_URL`).
+- **It drives the host's Docker daemon.** The test gate's `docker compose up -d --build`
+  runs through the host's `/var/run/docker.sock`, `/usr/bin/docker` and
+  `/usr/libexec/docker/cli-plugins`, all bind-mounted. If your daemon or CLI lives
+  somewhere else (rootless Docker, Podman, Docker Desktop), adjust those mounts.
+- **The toolchain image is cached** as `papertick-upgrader:<python-tag>-node<major>`, so
+  repeat runs start quickly. Remove it with `docker image rm` when you no longer need it.
+- **The exit status is `upgrade.sh`'s own**, so a run that rolled back exits non-zero. On
+  failure it also prints the last 50 lines of the upgrade log. That log lives inside the
+  container, so it is gone once the container exits.
+
 **Postgres major-version upgrades need a manual data migration** — a Postgres data
 directory isn't binary-compatible across major versions, so swapping the image tag
 alone will not work (the container simply refuses to start against an incompatible
@@ -59,6 +93,37 @@ docker compose up -d db
 docker compose cp backup.dump db:/tmp/backup.dump
 docker compose exec -T db pg_restore -U papertick -d papertick --no-owner --role=papertick /tmp/backup.dump
 ```
+
+### Postgres 18 → 19 (upgrading from v1.0.0)
+
+v1.0.0 kept its data in the volume `papertick_pgdata_pg18`. The current
+`docker-compose.yml` runs `postgres:19-alpine` on a new, empty volume,
+`papertick_pgdata_pg19`. **Dump before you pull.** If you pull and run `up` first, the
+backend starts against an empty database and seeds it, and a restore on top of that fails.
+
+```bash
+# on v1.0.0, stack still running
+docker compose exec -T db pg_dump -U papertick -d papertick --format=custom > backup.dump
+docker compose down
+git pull
+docker compose up -d db               # Postgres 19 on the new, empty volume
+docker compose cp backup.dump db:/tmp/backup.dump
+docker compose exec -T db pg_restore -U papertick -d papertick --no-owner --role=papertick /tmp/backup.dump
+docker compose up -d --build
+```
+
+If you already pulled and ran `up`, run `docker compose down`, then
+`docker volume rm papertick_pgdata_pg19`. Dump from the old volume with a throwaway
+Postgres 18 container, then pick up the sequence above from `docker compose up -d db`:
+
+```bash
+docker run -d --name pg18-dump -e POSTGRES_PASSWORD=unused \
+  -v papertick_pgdata_pg18:/var/lib/postgresql postgres:18-alpine
+docker exec pg18-dump pg_dump -U papertick -d papertick --format=custom > backup.dump
+docker rm -f pg18-dump
+```
+
+`papertick_pgdata_pg18` is left untouched. Remove it once you are satisfied.
 
 Verify row counts against the old volume before removing it — `docker run --rm -v
 <old-volume>:<mountpoint> postgres:<old-tag> ...` spins up a throwaway read-only check.

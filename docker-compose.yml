@@ -237,11 +237,11 @@ services:
     pids_limit: 256
 
 volumes:
-  # Named explicitly (and distinctly from the pre-upgrade "papertick_pgdata") because
-  # Postgres data directories aren't binary-compatible across major versions — this
-  # gives the new Postgres 18 container a clean volume rather than mounting the old
-  # 16-format one, which would simply fail to start. The old volume is left untouched
-  # as a second safety net alongside the pg_dump backup taken before this migration.
+  # Named per Postgres major (papertick_pgdata_pg18 before this) because data
+  # directories aren't binary-compatible across major versions: the Postgres 19
+  # container gets a clean volume rather than mounting the 18-format one, which would
+  # fail to start. The old volume is left untouched as a fallback alongside the
+  # pg_dump taken before migrating (see docs/upgrading.md).
   pgdata19:
     name: papertick_pgdata_pg19
   redisdata:

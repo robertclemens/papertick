@@ -1,8 +1,8 @@
 # PaperTick
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
-![Python 3.14](https://img.shields.io/badge/python-3.14-blue.svg)
-![Node 24 LTS](https://img.shields.io/badge/node-24_LTS-green.svg)
+![Python 3.15](https://img.shields.io/badge/python-3.15-blue.svg)
+![Node 26 LTS](https://img.shields.io/badge/node-26_LTS-green.svg)
 ![Docker Compose](https://img.shields.io/badge/docker-compose-2496ED.svg)
 
 **Paper trading with a real brokerage's rules.** Buy stocks, ETFs, mutual funds and
@@ -72,8 +72,8 @@ Full inventory: [docs/features.md](docs/features.md).
 | Layer | Technology |
 |---|---|
 | Frontend | Next.js 16 (App Router) · React 19 · Tailwind 4 · Recharts · TypeScript 7 |
-| Backend | Python 3.14 · FastAPI · SQLAlchemy 2 · Pydantic v2 |
-| Database | PostgreSQL 18 — the ledger of record, with row-level locking on every fill |
+| Backend | Python 3.15 · FastAPI · SQLAlchemy 2 · Pydantic v2 |
+| Database | PostgreSQL 19 — the ledger of record, with row-level locking on every fill |
 | Queue & cache | Redis 8 + Celery (worker and beat) |
 | Market data | Polygon · Tiingo · Alpaca · Yahoo · Nasdaq, with an offline synthetic fallback |
 | Infra | Docker Compose — rootless-friendly, no privileged ports, no host toolchain |
@@ -307,7 +307,7 @@ Two things that do not travel:
   again.
 
 > **Running both stacks on one Docker daemon?** The Postgres volume is pinned to the
-> fixed name `papertick_pgdata_pg18` in `docker-compose.yml`, so a second copy of the
+> fixed name `papertick_pgdata_pg19` in `docker-compose.yml`, so a second copy of the
 > project on the same daemon would mount the *same* volume as the first, whatever you
 > call the project. Give the new one a different `name:` under `volumes:` before the
 > first `up`, or run it on a separate daemon or host.
@@ -327,9 +327,14 @@ Schema migrations run automatically at backend start and are forward-only, so ta
 first. Always pass `--build`: frontend config is baked in at image build time and a plain
 restart won't pick it up.
 
+> **Upgrading from v1.0.0?** The database moved from Postgres 18 to 19 on a new volume.
+> Dump *before* you pull, then restore into the new one. The steps are in
+> [docs/upgrading.md](docs/upgrading.md#postgres-18--19-upgrading-from-v100).
+
 Dependency bumps are automated by [`upgrade.sh`](upgrade.sh) behind a test gate that rolls
-back on failure. That, and Postgres major-version upgrades (which need a manual dump and
-reload), are in [docs/upgrading.md](docs/upgrading.md).
+back on failure. [`upgrade-docker.sh`](upgrade-docker.sh) runs it in a throwaway container,
+so the host needs no Python or Node (`./upgrade-docker.sh --check`). Both, and Postgres
+major-version upgrades in general, are in [docs/upgrading.md](docs/upgrading.md).
 
 ## Development
 
@@ -348,7 +353,7 @@ Compose does not publish the backend's port, so either run
 `docker-compose.override.yml` while you work.
 
 The six services are `frontend` (Next.js, the only published port), `backend` (FastAPI),
-`worker` and `beat` (Celery), `db` (Postgres 18) and `redis` (Redis 8). Schema and seed
+`worker` and `beat` (Celery), `db` (Postgres 19) and `redis` (Redis 8). Schema and seed
 data are created on backend start by `backend/app/init_db.py`.
 
 ## Documentation
@@ -362,7 +367,7 @@ data are created on backend start by `backend/app/init_db.py`.
 | [Authentication and security](docs/auth-and-security.md) | Passkeys, MFA, device verification, password recovery, the security log |
 | [Reverse proxy](docs/reverse-proxy.md) | Caddy, nginx and Apache configs; sub-folder deployments; recording client IPs |
 | [Running on Podman](docs/podman.md) | Rootless Podman, and the two places it differs from Docker |
-| [Upgrading](docs/upgrading.md) | `upgrade.sh`, dependency policy, Postgres major versions |
+| [Upgrading](docs/upgrading.md) | `upgrade.sh`, `upgrade-docker.sh`, Postgres major versions |
 | [Dependencies](docs/dependencies.md) | Every pinned package and image, and what it is for |
 
 Configuration is documented inline in [`.env.example`](.env.example).

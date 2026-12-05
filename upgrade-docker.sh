@@ -51,6 +51,32 @@ done
 
 REPO_DIR="$PWD"
 
+# Match the toolchain to the production images, so the test gate runs on the
+# same Python and Node majors the containers ship. Tags come from the Dockerfiles,
+# so a --major bump of either is picked up on the next run. Node is taken from the
+# Debian "-slim" variant: python:*-slim is glibc, and the alpine build is musl.
+PY_IMAGE=$(awk 'toupper($1)=="FROM"{print $2; exit}' backend/Dockerfile)
+NODE_MAJOR=$(awk 'toupper($1)=="FROM"{split($2,a,":"); split(a[2],b,"-"); print b[1]; exit}' frontend/Dockerfile)
+if [[ ! "$PY_IMAGE" =~ ^python:[0-9.]+-slim$ || ! "$NODE_MAJOR" =~ ^[0-9]+$ ]]; then
+  echo "Error: could not read base images from backend/Dockerfile and frontend/Dockerfile" >&2
+  exit 1
+fi
+NODE_IMAGE="node:${NODE_MAJOR}-slim"
+UPGRADER_IMAGE="papertick-upgrader:${PY_IMAGE#python:}-node${NODE_MAJOR}"
+
+echo "Building $UPGRADER_IMAGE ($PY_IMAGE + $NODE_IMAGE)…"
+docker build -q -t "$UPGRADER_IMAGE" - >/dev/null <<DOCKERFILE
+FROM $NODE_IMAGE AS node
+FROM $PY_IMAGE
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends curl ca-certificates libatomic1 >/dev/null \
+ && rm -rf /var/lib/apt/lists/*
+DOCKERFILE
+
 docker run --rm -it \
   --network papertick_default \
   -e HEALTHZ_URL=http://backend:8000/healthz \
@@ -61,9 +87,14 @@ docker run --rm -it \
   -v /usr/bin/docker:/usr/bin/docker:ro \
   -v /usr/libexec/docker/cli-plugins:/usr/libexec/docker/cli-plugins:ro \
   -w "$REPO_DIR" \
-  node:26-slim bash -c '
-    apt-get update -qq && apt-get install -y -qq python3 python3-pip python3-venv curl && \
-    python3 -m venv backend/.venv && \
-    backend/.venv/bin/pip install -q -r backend/requirements.txt -r backend/requirements-dev.txt && \
-    ./upgrade.sh "$@" || (echo "=== ROLLBACK REASON ===" && tail -n 50 /tmp/papertick-upgrade.log)
+  "$UPGRADER_IMAGE" bash -c '
+    python3 -m venv backend/.venv &&
+    backend/.venv/bin/pip install -q -r backend/requirements.txt -r backend/requirements-dev.txt || exit
+    rc=0
+    ./upgrade.sh "$@" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      echo "=== ROLLBACK REASON ==="
+      tail -n 50 /tmp/papertick-upgrade.log
+    fi
+    exit "$rc"
   ' _ ${PASS_ARGS[@]+"${PASS_ARGS[@]}"}

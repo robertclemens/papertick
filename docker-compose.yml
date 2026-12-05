@@ -97,7 +97,7 @@ x-backend-env: &backend-env
 
 services:
   db:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: papertick
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -105,7 +105,7 @@ services:
     volumes:
       # postgres 18+'s official image mounts at the parent dir (not .../data) so it
       # can lay out major-version-specific subdirectories for pg_ctlcluster/pg_upgrade.
-      - pgdata:/var/lib/postgresql
+      - pgdata19:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U papertick -d papertick"]
       interval: 5s
@@ -242,6 +242,6 @@ volumes:
   # gives the new Postgres 18 container a clean volume rather than mounting the old
   # 16-format one, which would simply fail to start. The old volume is left untouched
   # as a second safety net alongside the pg_dump backup taken before this migration.
-  pgdata:
-    name: papertick_pgdata_pg18
+  pgdata19:
+    name: papertick_pgdata_pg19
   redisdata:

@@ -377,7 +377,7 @@ run_test_gate() {
   info "Waiting for /healthz…"
   local healthy=false
   for i in $(seq 1 30); do
-    resp=$(curl -s http://127.0.0.1:8000/healthz 2>/dev/null || true)
+    resp=$(curl -s ${HEALTHZ_URL:-http://127.0.0.1:8000/healthz} 2>/dev/null || true)
     if echo "$resp" | grep -q '"database": *"ok"' && echo "$resp" | grep -q '"redis": *"ok"'; then
       healthy=true; break
     fi

@@ -1,4 +1,4 @@
-FROM node:24-alpine AS deps
+FROM node:26-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 # `npm ci` installs exactly the lockfile, and fails if package.json and the
@@ -6,7 +6,7 @@ COPY package.json package-lock.json ./
 # time, so the image would not match what was reviewed.
 RUN npm ci --no-audit --no-fund
 
-FROM node:24-alpine AS builder
+FROM node:26-alpine AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
@@ -17,7 +17,7 @@ ARG BASE_PATH=""
 ENV NEXT_TELEMETRY_DISABLED=1 BACKEND_URL=$BACKEND_URL BASE_PATH=$BASE_PATH
 RUN npm run build
 
-FROM node:24-alpine AS runner
+FROM node:26-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 RUN addgroup -S app && adduser -S app -G app

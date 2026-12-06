@@ -37,7 +37,7 @@ _EXPOSE_DOCS_ANON = not settings.is_production
 
 app = FastAPI(
     title="PaperTick API",
-    version="1.0.0",
+    version="1.1.0",
     description=(
         "Paper-trading, backtesting and wealth-management simulation platform.\n\n"
         "**Authentication** — a session (cookie / Bearer JWT) or an API key "

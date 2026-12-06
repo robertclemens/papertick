@@ -52,8 +52,10 @@ def market_status(principal: Principal = Depends(require_read),
     refresh could discover has changed."""
     now = utcnow()
     settings = get_settings()
+    extended = settings.enforce_market_hours and settings.extended_hours_trading
     cadence, reason = cal.refresh_cadence(
-        now, settings.market_refresh_seconds, settings.enforce_market_hours
+        now, settings.market_refresh_seconds, settings.enforce_market_hours,
+        extended=extended,
     )
     return MarketStatusOut(
         is_open=cal.is_market_open(now),
@@ -66,6 +68,9 @@ def market_status(principal: Principal = Depends(require_read),
         refresh_seconds=cadence,
         refresh_reason=reason,
         quote_cache_seconds=get_settings().quote_cache_seconds,
+        session=cal.session_at(now),
+        extended_hours_trading=extended,
+        next_session_open=cal.next_equity_session_open(now) if extended else None,
     )
 
 

@@ -452,10 +452,16 @@ export interface MarketStatusT {
   server_time: string;
   /** how often to re-price right now, in seconds; 0 = don't poll (market shut) */
   refresh_seconds: number;
-  /** why: open | nav | closed | off */
-  refresh_reason: "open" | "nav" | "closed" | "off";
+  /** why: open | nav | extended | closed | off */
+  refresh_reason: "open" | "nav" | "extended" | "closed" | "off";
   /** server-side quote cache lifetime — the floor on how fresh a refetch can be */
   quote_cache_seconds: number;
+  /** equity session now; `is_open` stays the regular 9:30–4:00 session */
+  session: "regular" | "pre" | "post" | "overnight" | "closed";
+  /** equity/ETF limit orders may fill outside the regular session */
+  extended_hours_trading: boolean;
+  /** next start of any equity session (null when extended trading is off) */
+  next_session_open: string | null;
 }
 
 export type CostBasisMethodT = "FIFO" | "LIFO" | "HIFO" | "MIN_TAX" | "AVERAGE" | "SPEC_ID";

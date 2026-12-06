@@ -600,8 +600,8 @@ def place_order(db: Session, account: Account, data: OrderCreateIn, source: Orde
         order.status = OrderStatus.PENDING
         db.flush()
         txn = None
-        if not enforce or cal.is_market_open(now):
-            txn = try_fill_limit_order(db, order)
+        if not enforce or cal.is_market_open(now) or extended_session(now):
+            txn = try_fill_limit_order(db, order, now)
         db.commit()
         return order, txn
 
@@ -1001,17 +1001,39 @@ def execute_fill(db: Session, order: Order, price: Decimal, as_of: date) -> Tran
     return txn
 
 
-def try_fill_limit_order(db: Session, order: Order) -> Transaction | None:
-    """Fill a PENDING limit order if the market has crossed its price."""
+def extended_session(now: datetime) -> bool:
+    """True when equity/ETF limit orders may fill outside the regular session:
+    pre (04:00-09:30), post (16:00-20:00) or, from 2026-12-06, overnight
+    (21:00-04:00 ET). Callers have already excluded mutual funds and options."""
+    s = get_settings()
+    return (s.enforce_market_hours and s.extended_hours_trading
+            and cal.session_at(now) in ("pre", "post", "overnight"))
+
+
+def try_fill_limit_order(db: Session, order: Order,
+                         now: datetime | None = None) -> Transaction | None:
+    """Fill a PENDING limit order if the market has crossed its price.
+
+    Outside the regular session the quote must carry a last-trade time no
+    older than EXTENDED_QUOTE_MAX_AGE_SECONDS: a provider that only knows the
+    16:00 close (or doesn't say when it traded) leaves the order resting rather
+    than filling it against a price nobody can trade at right now."""
+    now = now or utcnow()
     try:
         quote = market_data.quote(order.ticker)
     except MarketDataError:
         return None
+    if extended_session(now):
+        max_age = timedelta(seconds=get_settings().extended_quote_max_age_seconds)
+        ta = quote.trade_at
+        if ta is None or not (now - max_age <= ta <= now + timedelta(minutes=1)):
+            return None
     limit = Decimal(order.limit_price)
     crossed = quote.price <= limit if order.side == OrderSide.BUY else quote.price >= limit
     if not crossed:
         return None
-    return execute_fill(db, order, quote.price, utcnow().date())
+    fill_date = cal.trade_date_for(now) if get_settings().enforce_market_hours else utcnow().date()
+    return execute_fill(db, order, quote.price, fill_date)
 
 
 def run_due_scheduled_orders(db: Session, now: datetime | None = None) -> int:
@@ -1128,7 +1150,8 @@ def run_due_scheduled_orders(db: Session, now: datetime | None = None) -> int:
 
 def run_pending_limit_orders(db: Session, now: datetime | None = None) -> int:
     now = now or utcnow()
-    if get_settings().enforce_market_hours and not cal.is_market_open(now):
+    if (get_settings().enforce_market_hours and not cal.is_market_open(now)
+            and not extended_session(now)):
         return 0
     from app.services.scenarios import frozen_accounts
 
@@ -1142,9 +1165,9 @@ def run_pending_limit_orders(db: Session, now: datetime | None = None) -> int:
     ).scalars().all()
     filled = 0
     for order in pending:
-        if order.expires_at is not None and order.expires_at <= now:
+        if order.expires_at is not None and _aware(order.expires_at) <= now:
             continue  # the expiry sweep will lapse it
-        if try_fill_limit_order(db, order) is not None:
+        if try_fill_limit_order(db, order, now) is not None:
             filled += 1
     db.commit()
     return filled

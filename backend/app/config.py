@@ -103,6 +103,18 @@ class Settings(BaseSettings):
     # open, and price mutual funds at the daily closing NAV. Set false to fill
     # everything instantly at the latest price (sandbox mode).
     enforce_market_hours: bool = True
+    # 23/5 extended-hours equity trading (pre 04:00-09:30, post 16:00-20:00,
+    # overnight 21:00-04:00 ET from 2026-12-06; see market_calendar). When on,
+    # resting LIMIT orders on exchange-listed equities/ETFs can fill outside
+    # the regular session. Market orders still queue for the 9:30 open (the
+    # exchanges reject them overnight), funds still price at the 16:00 NAV and
+    # options still trade 9:30-16:00. Only applies with ENFORCE_MARKET_HOURS.
+    extended_hours_trading: bool = True
+    # An extended-session fill needs a quote whose last trade is at most this
+    # old. Providers that only report regular-session prices (Yahoo, the
+    # Nasdaq daily close) never pass, so their orders simply wait for 9:30
+    # instead of filling at a stale print.
+    extended_quote_max_age_seconds: int = 900
     # --- Market data polling & upstream budget ------------------------------
     # Cache lifetimes, in seconds, for what the providers return. Quotes are
     # the hot path: every page load that shows a price reads through this, so
@@ -243,6 +255,13 @@ class Settings(BaseSettings):
     def _refresh_floor(cls, v: int) -> int:
         if v and v < 15:
             raise ValueError("MARKET_REFRESH_SECONDS must be 0 (off) or at least 15")
+        return v
+
+    @field_validator("extended_quote_max_age_seconds")
+    @classmethod
+    def _ext_age_bounds(cls, v: int) -> int:
+        if not 30 <= v <= 3600:
+            raise ValueError("EXTENDED_QUOTE_MAX_AGE_SECONDS must be 30..3600")
         return v
 
     @field_validator("market_data_provider")

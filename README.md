@@ -30,6 +30,7 @@ have.
   statement is checked against the limit that actually applied that year. Each autumn a
   job reconciles them against irs.gov, and stops once the new figures are recorded.
 - **Real market emulation** — NYSE calendar and hours, orders queued outside them,
+  23/5 extended-hours limit orders on stocks/ETFs (pre, after hours, overnight),
   mutual funds forward-priced at the daily NAV, limit orders with expiry, simulated
   commission and a slippage distribution rather than a flat fudge factor.
 - **Backtesting** — place an order *as of* a past date and watch it flow into today's

@@ -7,8 +7,17 @@ below is what those lines actually mean.
 - **Real-market emulation** — NYSE calendar and hours (9:30–16:00 ET, DST-correct,
   computed holidays): market orders placed off-hours queue for the next open;
   mutual funds are forward-priced at the daily closing NAV (4 PM ET cutoff), never
-  intraday; limit orders only work while the market trades. Set
-  `ENFORCE_MARKET_HOURS=false` for an always-open sandbox.
+  intraday. Set `ENFORCE_MARKET_HOURS=false` for an always-open sandbox.
+- **23/5 extended hours** (`EXTENDED_HOURS_TRADING`, on by default) — stock/ETF
+  limit orders can also fill pre-market (04:00–09:30 ET), after hours (16:00–20:00)
+  and overnight (21:00–04:00, from Sunday 2026-12-06, when Nasdaq and NYSE Arca
+  start 23/5 trading; no session into a weekend or holiday). An overnight fill's
+  trade date is the trading day it opens into. A fill needs a quote whose last trade
+  is under `EXTENDED_QUOTE_MAX_AGE_SECONDS` old, so providers that only know the
+  4 PM close (Yahoo, the Nasdaq fallback) leave the order resting until 9:30. Market
+  orders still queue for the 9:30 open (the exchanges reject them overnight),
+  mutual funds still price at the 4 PM NAV, options still trade 9:30–16:00 only, and
+  recurring buys still run at the 9:30 open.
 - **Settlement fund** — uninvested cash is not a bare balance: it sits in a federal
   money market fund modeled on VMFXX at a stable $1.00 NAV. Deposits and sale
   proceeds sweep in, purchases and withdrawals sweep out, and the balance accrues

@@ -59,8 +59,10 @@ export function useMarketRefresh(onRefresh: () => void): {
     // Wake just after the next open or close so the status widget flips on its
     // own, instead of showing "closes in 0m" until the next fixed poll.
     const schedule = (s: MarketStatusT) => {
-      const boundary = Date.parse(s.is_open ? s.next_close : s.next_open)
-        - Date.parse(s.server_time);
+      const next = s.is_open ? s.next_close
+        : s.next_session_open && Date.parse(s.next_session_open) < Date.parse(s.next_open)
+          ? s.next_session_open : s.next_open;
+      const boundary = Date.parse(next) - Date.parse(s.server_time);
       const wait = Math.min(STATUS_POLL_MS, Math.max(5_000, boundary + 5_000));
       timer = setTimeout(load, wait);
     };
@@ -118,7 +120,8 @@ function whenLabel(iso: string): string {
 }
 
 export interface MarketStatusView {
-  /** live = prices are moving · settling = shut but fund NAVs still land ·
+  /** live = prices are moving · settling = shut but fund NAVs still land, or
+   *  an extended (pre/post/overnight) session is trading limit orders ·
    *  shut = nothing can change before the next open */
   tone: "live" | "settling" | "shut";
   headline: string;
@@ -147,6 +150,15 @@ export function marketStatusView(status: MarketStatusT, nowMs: number): MarketSt
   const opens = opensIn < HOUR_MS
     ? `opens in ${countdown(opensIn)}`
     : `opens ${whenLabel(status.next_open)}`;
+  if (status.refresh_reason === "extended") {
+    const name = status.session === "overnight" ? "Overnight session"
+      : status.session === "pre" ? "Pre-market" : "After hours";
+    return {
+      tone: "settling",
+      headline: name,
+      detail: `stock/ETF limit orders only · regular session ${opens}`,
+    };
+  }
   if (status.refresh_reason === "nav") {
     return {
       tone: "settling",

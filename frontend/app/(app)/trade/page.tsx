@@ -488,6 +488,14 @@ export default function TradePage() {
               </div>
             )}
 
+            {!isFund && mode === "now" && market?.extended_hours_trading
+              && market.session !== "regular" && market.session !== "closed" && (
+              <InfoText>
+                {effectiveOrderType === "LIMIT"
+                  ? "Extended session: this limit order can fill now if the stock is trading and the price crosses your limit."
+                  : "Extended session: market orders wait for the 9:30 AM ET open. Use a limit order to trade now."}
+              </InfoText>
+            )}
             {effectiveOrderType === "LIMIT" && side === "BUY" && (
               <InfoText>
 A resting buy order earmarks its money in the settlement fund until it fills, is

@@ -31,6 +31,7 @@ correct share math. Quotes and candles are cached in Redis.
 import hashlib
 import json
 import math
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -84,6 +85,30 @@ class Quote:
     prev_close: Decimal | None
     as_of: datetime
     provider: str
+    # When the price last actually traded, if the provider says. None means
+    # unknown (or a closing/NAV price), which never counts as fresh.
+    trade_at: datetime | None = None
+
+
+def _parse_ts(v) -> datetime | None:
+    """Provider timestamp -> aware UTC datetime. Accepts Unix ns/ms/s ints and
+    RFC 3339 strings (fractional seconds of any length). None on anything else."""
+    try:
+        if isinstance(v, (int, float)) and v > 0:
+            secs = v / 1e9 if v > 1e17 else v / 1e3 if v > 1e11 else v
+            return datetime.fromtimestamp(secs, tz=timezone.utc)
+        if isinstance(v, str) and v:
+            m = re.match(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:?\d\d)?$", v.strip())
+            if not m:
+                return None
+            frac = (m.group(2) or ".0")[:7]
+            tz = m.group(3) or "+00:00"
+            tz = "+00:00" if tz == "Z" else tz
+            dt = datetime.fromisoformat(m.group(1) + frac + tz)
+            return dt.astimezone(timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return None
+    return None
 
 
 @dataclass
@@ -145,7 +170,8 @@ class SyntheticProvider:
         prev_close = Decimal(str(round(series[-2][1], 4))) if len(series) > 1 else None
         wiggle = (_u01(ticker, "i", now.date(), now.hour) - 0.5) * 0.016
         price = (last_close * Decimal(str(1 + wiggle))).quantize(PRICE_Q, ROUND_HALF_UP)
-        return Quote(ticker=ticker, price=price, prev_close=prev_close, as_of=now, provider=self.name)
+        return Quote(ticker=ticker, price=price, prev_close=prev_close, as_of=now,
+                     provider=self.name, trade_at=now)
 
     def dividends(self, ticker: str, start: date, end: date) -> list[tuple[date, Decimal]]:
         """Deterministic quarterly dividends: annual yield 0.8%-2.8% by ticker hash,
@@ -365,15 +391,19 @@ class PolygonProvider:
         except httpx.HTTPError:
             pass
         price = None
+        trade_at = None
         try:  # real-time last trade needs the paid entitlement; fall back to prev close
             t = self._get(f"/v2/last/trade/{ticker}")
-            price = _dec((t.get("results") or {}).get("p"))
+            res = t.get("results") or {}
+            price = _dec(res.get("p"))
+            trade_at = _parse_ts(res.get("t"))  # SIP timestamp, Unix ns
         except (httpx.HTTPStatusError, httpx.HTTPError, TypeError, KeyError):
             price = prev
         if price is None:
             raise MarketDataError(f"no Polygon price for {ticker}")
         return Quote(ticker=ticker, price=price, prev_close=prev,
-                     as_of=datetime.now(timezone.utc), provider=self.name)
+                     as_of=datetime.now(timezone.utc), provider=self.name,
+                     trade_at=trade_at)
 
     def history(self, ticker: str, start: date, end: date) -> list[tuple[date, Decimal]]:
         data = self._get(
@@ -586,9 +616,12 @@ class TiingoProvider:
                          prev_close=_dec(prev) if prev is not None else None,
                          as_of=datetime.now(timezone.utc), provider=self.name)
         prev = row.get("prevClose")
+        # only a real last sale carries a usable time; prevClose never does
+        trade_at = _parse_ts(row.get("lastSaleTimestamp")) if row.get("last") else None
         return Quote(ticker=ticker, price=_dec(price),
                      prev_close=_dec(prev) if prev is not None else None,
-                     as_of=datetime.now(timezone.utc), provider=self.name)
+                     as_of=datetime.now(timezone.utc), provider=self.name,
+                     trade_at=trade_at)
 
     def splits(self, ticker: str, start: date, end: date) -> list[tuple[date, Decimal]]:
         out: list[tuple[date, Decimal]] = []
@@ -636,7 +669,8 @@ class AlpacaProvider:
         except MarketDataError:
             pass
         return Quote(ticker=ticker, price=_dec(trade["p"]), prev_close=prev,
-                     as_of=datetime.now(timezone.utc), provider=self.name)
+                     as_of=datetime.now(timezone.utc), provider=self.name,
+                     trade_at=_parse_ts(trade.get("t")))
 
     def history(self, ticker: str, start: date, end: date) -> list[tuple[date, Decimal]]:
         data = self._get(f"/v2/stocks/{ticker}/bars", {
@@ -819,6 +853,7 @@ class MarketDataService:
                 prev_close=Decimal(cached["prev_close"]) if cached.get("prev_close") else None,
                 as_of=datetime.fromisoformat(cached["as_of"]),
                 provider=cached["provider"],
+                trade_at=_parse_ts(cached.get("trade_at")),
             )
         def stale_or(exc: MarketDataError) -> Quote:
             """Last real price, or the error. Never an invented one.
@@ -837,6 +872,7 @@ class MarketDataService:
                 prev_close=Decimal(stale["prev_close"]) if stale.get("prev_close") else None,
                 as_of=datetime.fromisoformat(stale["as_of"]),
                 provider=stale["provider"] + " (stale)",
+                trade_at=_parse_ts(stale.get("trade_at")),
             )
 
         if not self._budget_ok():
@@ -851,6 +887,7 @@ class MarketDataService:
             "prev_close": str(q.prev_close) if q.prev_close is not None else None,
             "as_of": q.as_of.isoformat(),
             "provider": q.provider,
+            "trade_at": q.trade_at.isoformat() if q.trade_at else None,
         }
         ttl = get_settings().quote_cache_seconds
         self._cache_set(key, payload, ttl=ttl)

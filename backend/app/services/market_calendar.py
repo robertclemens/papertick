@@ -5,6 +5,23 @@ observance, floating Mondays/Thursdays, Good Friday via computus) plus a small
 set of special closures. Times are true America/New_York wall-clock (DST-safe):
 regular session 9:30-16:00 ET. Early closes (day after Thanksgiving etc.) are
 not modeled; those days trade the full session here.
+
+Sessions (23/5, from Sunday 2026-12-06 21:00 ET, when Nasdaq and NYSE Arca
+add an overnight session; the main NYSE floor keeps 9:30-16:00):
+
+  overnight  21:00-04:00  belongs to the NEXT trading day; none before a
+                          weekend or holiday (no Friday/Saturday night, and
+                          none on the eve of a closed weekday)
+  pre        04:00-09:30  trading days
+  regular    09:30-16:00  trading days: the official close stays 16:00
+  post       16:00-20:00  trading days
+  (pause)    20:00-21:00
+
+Only exchange-listed equities and ETFs trade outside `regular`, and only by
+limit order. Mutual funds still price once, at the 16:00 NAV; options still
+trade 9:30-16:00. "Market open" in this module (is_market_open,
+next_market_open, market_close_at) keeps meaning the regular session, which is
+what market orders, fund NAVs, options and recurring buys run on.
 """
 
 from datetime import date, datetime, time, timedelta, timezone
@@ -14,6 +31,11 @@ from zoneinfo import ZoneInfo
 ET = ZoneInfo("America/New_York")
 OPEN_T = time(9, 30)
 CLOSE_T = time(16, 0)
+EXT_OPEN_T = time(4, 0)     # pre-market / Nasdaq day session start
+EXT_CLOSE_T = time(20, 0)   # post-market / Nasdaq day session end
+OVERNIGHT_OPEN_T = time(21, 0)
+# First overnight session ever offered: Sunday night into Monday 2026-12-07.
+OVERNIGHT_START = datetime(2026, 12, 6, 21, 0, tzinfo=ET)
 MF_FILL_DELAY = timedelta(minutes=45)  # NAV fills post shortly after the close
 
 # Unscheduled full-day closures within the platform's data range (2015+)
@@ -106,6 +128,72 @@ def is_market_open(now: datetime) -> bool:
     return is_trading_day(d) and market_open_at(d) <= now < market_close_at(d)
 
 
+def _at(d: date, t: time) -> datetime:
+    return datetime.combine(d, t, tzinfo=ET).astimezone(timezone.utc)
+
+
+def _overnight_window(d: date) -> tuple[datetime, datetime] | None:
+    """The overnight session starting at 21:00 ET on calendar day `d`, if one
+    is held: it trades for the next calendar day, so that day must be a
+    trading day, and the 23/5 launch must have happened."""
+    nxt = d + timedelta(days=1)
+    start = _at(d, OVERNIGHT_OPEN_T)
+    if not is_trading_day(nxt) or start < OVERNIGHT_START:
+        return None
+    return start, _at(nxt, EXT_OPEN_T)
+
+
+def session_at(now: datetime) -> str:
+    """Which US equity session is trading at `now`: "regular", "pre", "post",
+    "overnight" or "closed"."""
+    d = now.astimezone(ET).date()
+    for od in (d - timedelta(days=1), d):
+        w = _overnight_window(od)
+        if w and w[0] <= now < w[1]:
+            return "overnight"
+    if not is_trading_day(d):
+        return "closed"
+    if market_open_at(d) <= now < market_close_at(d):
+        return "regular"
+    if _at(d, EXT_OPEN_T) <= now < market_open_at(d):
+        return "pre"
+    if market_close_at(d) <= now < _at(d, EXT_CLOSE_T):
+        return "post"
+    return "closed"
+
+
+def trade_date_for(now: datetime) -> date:
+    """Trade date of an equity fill at `now`: the ET calendar date, except an
+    overnight-session fill, which belongs to the trading day it opens into."""
+    d = now.astimezone(ET).date()
+    if session_at(now) == "overnight" and now.astimezone(ET).time() >= OVERNIGHT_OPEN_T:
+        return next_trading_day(d + timedelta(days=1))
+    return d
+
+
+def is_equity_session_open(now: datetime) -> bool:
+    """Any session in which exchange-listed equities/ETFs trade (limit orders
+    outside the regular session)."""
+    return session_at(now) != "closed"
+
+
+def next_equity_session_open(now: datetime) -> datetime:
+    """Start of the first equity session (any kind) strictly after `now`."""
+    d = now.astimezone(ET).date()
+    for _ in range(15):
+        cands = []
+        w = _overnight_window(d)
+        if w:
+            cands.append(w[0])
+        if is_trading_day(d):
+            cands += [_at(d, EXT_OPEN_T), market_open_at(d), market_close_at(d)]
+        for c in sorted(cands):
+            if c > now:
+                return c
+        d += timedelta(days=1)
+    return next_market_open(now)
+
+
 def next_trading_day(d: date) -> date:
     while not is_trading_day(d):
         d += timedelta(days=1)
@@ -150,19 +238,23 @@ NAV_SETTLING = timedelta(hours=4)
 
 
 def refresh_cadence(now: datetime, base_seconds: int,
-                    enforce_hours: bool = True) -> tuple[int, str]:
+                    enforce_hours: bool = True,
+                    extended: bool = False) -> tuple[int, str]:
     """How often the UI should re-price right now, and why.
 
     The policy lives here rather than in the browser because this is where the
-    calendar is. There are three regimes:
+    calendar is. There are four regimes:
 
       open   — prices are moving; re-price at the configured cadence.
       nav    — the session is over but fund NAVs are still posting, so the
                value of a portfolio can still change. Poll, but slowly.
+      extended — pre/post/overnight equity trading (when `extended` is on):
+               equity prices move, thinly; poll at 5x the cadence.
       closed — nothing can change until the next open. Do not poll at all:
                a request whose answer is knowably identical to the last one is
                exactly the request not worth making, and the market is shut for
-               81% of the week.
+               81% of the week (about 30% once extended sessions
+               count).
 
     Returns (seconds, reason); 0 seconds means "do not poll".
     """
@@ -178,5 +270,8 @@ def refresh_cadence(now: datetime, base_seconds: int,
     if is_trading_day(d):
         close = market_close_at(d)
         if close <= now < close + NAV_SETTLING:
-            return base_seconds * 10, "nav"
+            if not (extended and is_equity_session_open(now)):
+                return base_seconds * 10, "nav"
+    if extended and is_equity_session_open(now):
+        return base_seconds * 5, "extended"
     return 0, "closed"

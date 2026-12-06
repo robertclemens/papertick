@@ -157,7 +157,7 @@ series is guessing — a large year-end distribution looks like a small split.
 |---|---|---|
 | Tradable universe, expense ratios, prospectus links | Hand-curated list, linked to [SEC EDGAR](https://www.sec.gov/edgar) 485BPOS filings | `backend/app/init_db.py` |
 | IRA contribution limits and catch-up amounts | IRS annual figures (2024–2026), with later years auto-projected and replaced when official numbers land | `backend/app/init_db.py`, `app/services/irs.py` |
-| NYSE trading calendar and holidays | Computed from exchange rules (fixed dates with weekend observance, floating Mondays, Good Friday via computus) plus known one-off closures | `app/services/market_calendar.py` |
+| NYSE trading calendar, holidays and sessions | Computed from exchange rules (fixed dates with weekend observance, floating Mondays, Good Friday via computus) plus known one-off closures; session hours (pre/regular/post and the 23/5 overnight session from 2026-12-06) are constants | `app/services/market_calendar.py` |
 | Settlement fund (VMFXX) yield history | Built-in rate history, overridable with `SETTLEMENT_YIELD_ANNUAL` | `app/services/settlement.py` |
 
 Symbols outside the seeded universe are auto-registered on first use by validating them
@@ -233,10 +233,11 @@ browser:
 | Regime | When | Cadence |
 |---|---|---|
 | `open` | market is trading | `MARKET_REFRESH_SECONDS` (default 60s) |
-| `nav` | 4 hours after the close | 10× that (10 min) — fund NAVs are still posting, so portfolio values still move |
+| `extended` | pre-market, after hours, overnight (with `EXTENDED_HOURS_TRADING`) | 5× that (5 min) — stock/ETF prices still move, thinly |
+| `nav` | 4 hours after the close, when no extended session is trading | 10× that (10 min) — fund NAVs are still posting, so portfolio values still move |
 | `closed` | everything else | **0 — nothing is fetched** |
 
-The NYSE is shut for 81% of the week, and a closed market's prices cannot change, so
+With extended hours off, the NYSE is shut for 81% of the week (about 30% with 23/5 on), and a closed market's prices cannot change, so
 polling through that would be exactly the request whose answer is already known.
 Refreshing also pauses while a browser tab is hidden and fires immediately when it is
 looked at again. Each of those pages carries the same market-status widget — *"Market

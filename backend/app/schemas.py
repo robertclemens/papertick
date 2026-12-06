@@ -487,10 +487,18 @@ class MarketStatusOut(BaseModel):
     server_time: datetime
     # How often the UI should re-price right now, and why. 0 = do not poll:
     # outside trading hours nothing it could fetch has changed. `refresh_reason`
-    # is one of open | nav | closed | off, so the UI can say which it is.
+    # is one of open | nav | extended | closed | off, so the UI can say which it is.
     refresh_seconds: int = 0
     refresh_reason: str = "off"
     quote_cache_seconds: int = 30
+    # Equity session right now: regular | pre | post | overnight | closed.
+    # `is_open` stays the regular 9:30-16:00 session (market orders, fund NAV,
+    # options); outside it, with `extended_hours_trading` on, equity/ETF LIMIT
+    # orders can still fill. `next_session_open` is the next start of any
+    # equity session.
+    session: str = "closed"
+    extended_hours_trading: bool = False
+    next_session_open: datetime | None = None
 
 
 class QuoteOut(BaseModel):

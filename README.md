@@ -334,7 +334,8 @@ restart won't pick it up.
 
 Dependency bumps are automated by [`upgrade.sh`](upgrade.sh) behind a test gate that rolls
 back on failure. [`upgrade-docker.sh`](upgrade-docker.sh) runs it in a throwaway container,
-so the host needs no Python or Node (`./upgrade-docker.sh --check`). Both, and Postgres
+so the host needs no Python or Node (`./upgrade-docker.sh --check`; `--test` runs just the
+test suite on the production Python/Node versions). Both, and Postgres
 major-version upgrades in general, are in [docs/upgrading.md](docs/upgrading.md).
 
 ## Development

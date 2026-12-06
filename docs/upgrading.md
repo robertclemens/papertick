@@ -58,7 +58,15 @@ container. Its toolchain matches production: the Python image named in `backend/
 ./upgrade-docker.sh --major          # same as ./upgrade.sh --major
 ./upgrade-docker.sh --major --force
 ./upgrade-docker.sh --skip-tests     # combine with --run or --major
+./upgrade-docker.sh --test           # pytest + tsc --noEmit only; upgrades nothing
+./upgrade-docker.sh --exec CMD...    # run any command in the same environment
 ```
+
+`--test` and `--exec` install the pinned `requirements*.txt` and `npm ci` from the lockfile
+into the container's own copies, then run from the repo root with no compose network
+(the suite uses SQLite and synthetic prices). Use them to test on the production
+Python/Node versions when the host's toolchain differs, e.g.
+`./upgrade-docker.sh --exec bash -c 'cd backend && .venv/bin/python -m pytest tests/test_trading.py -q'`.
 
 An option is required, and running with none prints the help. The repo is mounted at its
 own path, so the pins `upgrade.sh` rewrites land in your working tree, as they would on the
